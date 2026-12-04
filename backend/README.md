@@ -195,6 +195,47 @@ stored in memory and logged; no email or SMS service is required.
 **Queue ordering:** people are served by priority first (high, then medium, then low), and in
 arrival order within the same priority.
 
+### Administrator reports
+
+Open **Admin → Reports**, choose an optional service and date range, and select
+**Generate report**. The date range includes both endpoints and matches the date
+a visit joined the queue in UTC. **Download CSV** on the web exports the latest
+database results for the applied filters. The native app can share the CSV as text.
+
+| Method | Path | Who | Description |
+| --- | --- | --- | --- |
+| GET | `/reports/queue-activity` | Admin | Preview queue usage, per-service activity, registered customers, and individual visits |
+| GET | `/reports/queue-activity.csv` | Admin | Download the same report as a UTF-8 CSV file |
+
+Both endpoints accept optional `serviceId`, `startDate`, and `endDate` query
+parameters. Send dates as `YYYY-MM-DD` and authenticate with an administrator's
+bearer token. Reporting reads the existing services, queues, customer accounts
+and queue entries. It needs no additional database tables.
+
+The report counts visits by their current status. Average wait is the time from
+joining to starting service for completed visits with a recorded start time. A
+blank CSV value means there were no measured waits. Guest visits appear in the
+visit history with a blank user ID. An unfiltered report also lists registered
+customers who have never joined a queue. Saved visit history remains reportable
+after its service is deleted.
+
+The [sample CSV](../docs/examples/queuesmart-queue-report.csv) was downloaded
+from the report endpoint using a temporary PostgreSQL database populated through
+the normal queue APIs with fictional visitors. It covers December 3, 2026 UTC.
+It shows two completed Academic Advising visits (5 and 4 minutes of wait) and
+one visitor waiting for IT Help Desk. The overall average is 4.5 minutes.
+
+For the reporting part of the live demo:
+
+1. As a client, join an open service. As an administrator, call the client from
+   **Queues** and complete the visit.
+2. Open **Reports** as the administrator, select the service, and generate the
+   report. Find the visit under **Queue participation** and point out the served
+   count and measured average wait.
+3. Download the CSV and open it to show the summary, service, customer, and
+   visit rows. If demonstrating persistence after a backend restart, sign in
+   again and generate the report with the same filters.
+
 ## Wait-time estimation (A3)
 
 The backend calculates the approximate minutes until a visitor starts service:

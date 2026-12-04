@@ -9,6 +9,7 @@ const links = [
   { href: '/admin', label: 'Overview' },
   { href: '/admin/services', label: 'Services' },
   { href: '/admin/queue', label: 'Queues' },
+  { href: '/admin/reports', label: 'Reports' },
 ] as const;
 
 export function AdminNav() {
@@ -39,6 +40,7 @@ export function AdminNav() {
 const styles = StyleSheet.create({
   nav: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignSelf: 'flex-start',
     borderRadius: 10,
     padding: 3,
