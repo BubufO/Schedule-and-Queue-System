@@ -1,0 +1,8 @@
+﻿row_type,user_id,name,service_id,service_name,description,duration_minutes,priority,queue_status,entry_id,ticket,status,joined_at,started_at,ended_at,wait_minutes,total_visits,waiting,serving,served,left,removed,cancelled,average_wait_minutes
+summary,,,,,,,,,,,,,,,,3,1,0,2,0,0,0,4.5
+service,,,advising,Academic Advising,Course planning and enrollment help,20,medium,open,,,,,,,,2,0,0,2,0,0,0,4.5
+service,,,it-help,IT Help Desk,Campus technology support,10,medium,open,,,,,,,,1,1,0,0,0,0,0,
+customer,demo-customer,Avery Demo,,,,,,,,,,,,,,1,,,,,,,
+visit,,Casey Demo,advising,Academic Advising,,,,,entry-103,A103,served,2026-12-03T13:08:00-06:00,2026-12-03T13:12:00-06:00,2026-12-03T13:18:00-06:00,4.0,,,,,,,,
+visit,,Taylor Demo,it-help,IT Help Desk,,,,,entry-102,T102,waiting,2026-12-03T13:03:00-06:00,,,,,,,,,,,
+visit,demo-customer,Avery Demo,advising,Academic Advising,,,,,entry-101,A101,served,2026-12-03T13:00:00-06:00,2026-12-03T13:05:00-06:00,2026-12-03T13:12:00-06:00,5.0,,,,,,,,

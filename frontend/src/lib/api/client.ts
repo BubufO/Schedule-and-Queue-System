@@ -48,6 +48,20 @@ export async function apiFetch<T>(
   path: string,
   body?: unknown,
 ): Promise<T> {
+  const response = await request(method, path, body);
+  if (response.status === 204) return undefined as T;
+  return response.json().catch(() => null);
+}
+
+export async function apiFetchText(path: string): Promise<string> {
+  return (await request('GET', path)).text();
+}
+
+async function request(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+): Promise<Response> {
   let response: Response;
   try {
     const headers: Record<string, string> = {};
@@ -62,8 +76,9 @@ export async function apiFetch<T>(
     throw new ApiError(0, `Can't reach the QueueSmart server at ${API_URL}. Is the backend running?`);
   }
 
-  if (response.status === 204) return undefined as T;
-  const data = await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(response.status, errorMessage(response.status, data));
-  return data as T;
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new ApiError(response.status, errorMessage(response.status, data));
+  }
+  return response;
 }

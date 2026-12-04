@@ -1,4 +1,4 @@
-// Groups the admin screens (Overview, Services, Queues) under the single Admin tab.
+// Groups the administrator screens under the single Admin tab.
 // Only a signed-in administrator gets past this guard; everyone else is sent to sign in.
 
 import { Slot, useRouter } from 'expo-router';
@@ -14,7 +14,7 @@ export default function AdminLayout() {
     return (
       <Screen title="Administrator access">
         <Card>
-          <ThemedText>Sign in with an administrator account to manage services and queues.</ThemedText>
+          <ThemedText>Sign in with an administrator account to manage services, queues, and reports.</ThemedText>
           <AppButton label="Sign in" variant="primary" onPress={() => router.push('/login')} />
         </Card>
       </Screen>
