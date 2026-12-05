@@ -86,6 +86,8 @@ built from `app/models.py`, so they never touch Supabase.
 | `app/errors.py` | Turns validation failures into clear 422 responses |
 | `app/queueing.py` | Queue ordering and bookkeeping on the `queue_entries` table |
 | `scripts/create_queue_entries.py` | Creates `queue_entries` in Supabase; `--seed-visitors` adds demo visitors |
+| `app/wait_estimates.py` | Wait-time estimates that learn from each service's past visits |
+| `scripts/seed_visit_history.py` | Adds past served/left visits to `queue_entries` so estimates have history |
 | `app/security.py` | Password hashing, session tokens, and the `require_user` / `require_admin` checks |
 | `app/routers/auth.py` | Authentication endpoints |
 | `app/routers/services.py` | Service Management endpoints |
@@ -236,32 +238,58 @@ For the reporting part of the live demo:
    visit rows. If demonstrating persistence after a backend restart, sign in
    again and generate the report with the same filters.
 
-## Wait-time estimation (A3)
+## Wait-time estimation
 
-The backend calculates the approximate minutes until a visitor starts service:
+The backend estimates the minutes until a visitor is called. The starting point is the basic
+formula:
 
 ```text
-wait = expected duration × (waiting people ahead + active service count)
+wait = configured duration × (waiting people ahead + 1 if someone is being served)
 ```
 
-The active service count is 0 or 1 for that service only. For example, with a
-10-minute duration, a visitor in position 3 waits approximately 20 minutes when
-nobody is being served, or 30 minutes with an active visit. The person currently
-being served has no further queue wait.
+`app/wait_estimates.py` improves it with each service's history in `queue_entries`, using
+three simple rules:
 
-`app/queueing.py` implements `wait_minutes` for existing visitors and
-`join_wait_minutes` for new arrivals. Queue response `estimatedWaitMinutes` is the
-preview for a default medium-priority arrival, using the same insertion position
-as joining; lower-priority visitors behind that position do not inflate the
-preview. Each waiting entry also returns its actual `position` and
-`estimatedWaitMinutes` for its priority and any manual staff reordering.
+1. **Real visit length.** The median of the service's recent served visits
+   (`ended_at - started_at`; last 30 days, newest 50), blended with the configured
+   duration, which counts as 5 visits' worth of evidence. Visits longer than 4 times the
+   configured duration (for example, staff forgetting to press Complete) are ignored.
+2. **Time already spent.** The person being served only adds the time they likely have
+   left (the learned length minus time elapsed, at least 10% of a visit), not a full visit.
+3. **People who leave.** If a share of a service's line usually leaves before being
+   served, the people ahead count for a little less. The share is pulled toward zero for
+   small samples and capped at 50%.
 
-The user join screen, active-visit view, and guest visit view display backend
-estimates. Polling and successful queue actions refresh them. Estimates recompute
-after joining, leaving, serving, completing, removing/reordering entries, and
-editing a service's expected duration. They are approximate, not a wall-clock
-countdown: an active visit counts as one full duration until completed. No database
-or advanced prediction algorithm is involved.
+```text
+wait = people ahead × (1 − leave rate) × learned visit length + time left for the current visit
+```
+
+Each rule only switches on once a service has at least 5 finished visits in the window.
+Until then the estimate is exactly the basic formula, so a new service behaves as before.
+Estimates are rounded up to whole minutes.
+
+For example, the IT Help Desk is set to 10 minutes, but its recent visits take about 14. With
+8 people waiting, the basic formula says 80 minutes; the history-based estimate says 96.
+
+Queue responses include what the estimate is based on: `averageVisitMinutes` (the learned
+visit length), `estimateBasis` (`history` or `configured`) and `historyVisits` (how many
+recent served visits it was learned from). `estimatedWaitMinutes` is the preview for a
+default medium-priority arrival, and each waiting entry returns its own
+`estimatedWaitMinutes` for its position. The join screen, admin overview and queue screens
+show these values with a "Based on N recent visits" line.
+
+To give your database history to learn from, run from the `backend` folder:
+
+```bash
+python scripts/seed_visit_history.py --dry-run   # preview
+python scripts/seed_visit_history.py             # add about two weeks of past visits
+```
+
+It adds finished visits (served with `started_at`/`ended_at`, plus some who left) for every
+service, each with its own realistic pace. Services that already have enough recent history
+are skipped, so it is safe to run more than once.
+
+`app/queueing.py` still has the basic formula as `wait_minutes` and `join_wait_minutes`.
 
 ## Validation
 
