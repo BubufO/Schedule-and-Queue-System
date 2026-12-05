@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AdminNav } from '@/components/admin-nav';
+import { InvitePanel } from '@/components/invite-panel';
 import {
   AppButton,
   Card,
@@ -19,11 +20,11 @@ import {
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/lib/theme';
 import {
-  estimatedWait,
   filterServices,
   messageOf,
   statusFilterOptions,
   useQueueStore,
+  waitBasisLabel,
   type StatusFilter,
 } from '@/lib/queue-store';
 import { useTheme } from '@/lib/use-theme';
@@ -31,8 +32,10 @@ import { useTheme } from '@/lib/use-theme';
 export default function QueueScreen() {
   const theme = useTheme();
   const params = useLocalSearchParams<{ service?: string }>();
-  const { services, queues, nowServing, loaded, toggleQueue, moveEntry, removeEntry, serveNext, completeService } =
-    useQueueStore();
+  const {
+    services, queues, nowServing, joinWaitMinutes, waitInfo, loaded,
+    toggleQueue, moveEntry, removeEntry, serveNext, completeService,
+  } = useQueueStore();
   const [selectedId, setSelectedId] = useState(params.service ?? services[0]?.id);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -96,8 +99,11 @@ export default function QueueScreen() {
           />
         </View>
         <ThemedText type="small" themeColor="textSecondary">
-          {queue.length} waiting · ~{estimatedWait(service, queue.length)} min to clear ·{' '}
+          {queue.length} waiting · ~{joinWaitMinutes[service.id] ?? 0} min to clear · set to{' '}
           {service.durationMinutes} min per visit
+        </ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">
+          Wait estimates: {waitBasisLabel(waitInfo[service.id])}
         </ThemedText>
         {!service.isOpen ? (
           <ThemedText type="small" style={{ color: theme.warning }}>
@@ -106,6 +112,8 @@ export default function QueueScreen() {
           </ThemedText>
         ) : null}
       </Card>
+
+      <InvitePanel service={service} />
 
       <Card style={{ backgroundColor: theme.accentBackground }}>
         <View style={styles.servingRow}>
@@ -171,7 +179,7 @@ export default function QueueScreen() {
                 ) : null}
               </View>
               <ThemedText type="small" themeColor="textSecondary">
-                {entry.ticket} · joined {Number.isNaN(Date.parse(entry.joinedAt)) ? entry.joinedAt : new Date(entry.joinedAt).toLocaleTimeString()} · ~{entry.estimatedWaitMinutes ?? estimatedWait(service, index)} min wait
+                {entry.ticket} · joined {Number.isNaN(Date.parse(entry.joinedAt)) ? entry.joinedAt : new Date(entry.joinedAt).toLocaleTimeString()} · ~{entry.estimatedWaitMinutes ?? 0} min wait
               </ThemedText>
             </View>
             <View style={styles.entryActions}>

@@ -19,11 +19,11 @@ import {
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/lib/theme';
 import {
-  estimatedWait,
   filterServices,
   messageOf,
   statusFilterOptions,
   useQueueStore,
+  waitBasisLabel,
   type StatusFilter,
 } from '@/lib/queue-store';
 import { useTheme } from '@/lib/use-theme';
@@ -31,7 +31,7 @@ import { useTheme } from '@/lib/use-theme';
 export default function DashboardScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const { services, queues, toggleQueue } = useQueueStore();
+  const { services, queues, joinWaitMinutes, waitInfo, toggleQueue } = useQueueStore();
   const [toggleError, setToggleError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
@@ -39,7 +39,8 @@ export default function DashboardScreen() {
 
   const totalWaiting = services.reduce((sum, s) => sum + (queues[s.id]?.length ?? 0), 0);
   const openCount = services.filter((s) => s.isOpen).length;
-  const longestWait = Math.max(0, ...services.map((s) => estimatedWait(s, queues[s.id]?.length ?? 0)));
+  // The backend's estimates learn from each service's past visits (see backend/app/wait_estimates.py).
+  const longestWait = Math.max(0, ...services.map((s) => joinWaitMinutes[s.id] ?? 0));
   const maxLength = Math.max(1, ...services.map((s) => queues[s.id]?.length ?? 0));
 
   const today = new Date().toLocaleDateString([], {
@@ -93,7 +94,8 @@ export default function DashboardScreen() {
 
       {visible.map((service) => {
         const length = queues[service.id]?.length ?? 0;
-        const wait = estimatedWait(service, length);
+        const wait = joinWaitMinutes[service.id] ?? 0;
+        const info = waitInfo[service.id];
         return (
           <Card key={service.id}>
             <View style={styles.rowTop}>
@@ -127,7 +129,7 @@ export default function DashboardScreen() {
             </View>
 
             <ThemedText type="small" themeColor="textSecondary">
-              ~{wait} min estimated wait · {service.durationMinutes} min per visit
+              ~{wait} min estimated wait · {waitBasisLabel(info)}
             </ThemedText>
 
             <View style={styles.actions}>

@@ -35,6 +35,20 @@ export type Account = {
   phone?: string;
 };
 
+// Profile settings (backend/app/routers/profile.py): the account plus notification preferences.
+export type NotificationPreferences = {
+  notifyEmail: boolean;
+  notifySms: boolean;
+  notifyInApp: boolean;
+};
+
+export type Profile = Account & NotificationPreferences;
+
+// Only the fields that changed are sent. Send phone as '' to remove it.
+export type ProfileChanges = Partial<
+  Pick<Account, 'displayName' | 'username'> & { email: string; phone: string } & NotificationPreferences
+>;
+
 export type Session = {
   token: string;
   account: Account;
@@ -82,4 +96,21 @@ export type Notification = {
   oldPosition?: number;
   newPosition?: number;
     read: boolean;
+};
+
+// One-time invites (backend/app/routers/invites.py). Staff create a link and share it;
+// whoever opens it can join the queue once.
+export type CreatedInvite = {
+  id: string;
+  serviceId: string;
+  token: string; // returned only when created; the backend stores just its hash
+  expiresAt: string;
+};
+
+export type InvitePreview = {
+  serviceId: string;
+  serviceName: string;
+  isOpen: boolean;
+  estimatedWaitMinutes: number;
+  expiresAt: string;
 };

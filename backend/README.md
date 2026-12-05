@@ -1,7 +1,9 @@
 # QueueSmart Backend
 
-FastAPI backend for authentication, services, queues, notifications, and participation history. Data is held in memory
-(no database yet) and resets to the seed data when the server restarts.
+FastAPI backend for authentication, services, queues, notifications, and participation history.
+Services, queues, the people in each queue (and their visit history), accounts, and
+notifications are stored in a Supabase Postgres database. Sessions are still held in memory and
+reset when the server restarts.
 
 Run it with `uv run fastapi dev` (see `SETUP.md`). See the test commands below.
 Full request and response details are at http://localhost:8000/docs while the server is running.
@@ -69,24 +71,53 @@ owned by the teammate's existing suite; profile settings remain outside this wor
 To run only this contribution's tests, use `uv run --locked python -m pytest
 --ignore=tests/test_auth.py` (without coverage flags). Run the full command above
 for the team's aggregate coverage report. Coverage does not establish that all
-assignment modules are complete. `database.py` and `models.py` are empty
-placeholders and contain no executable statements.
+assignment modules are complete. Tests use a temporary in-memory SQLite database
+built from `app/models.py`, so they never touch Supabase.
 
 ## Layout
 
 | Path | What it does |
 | --- | --- |
 | `app/main.py` | Creates the app, enables CORS, registers routers and error handlers |
-| `app/store.py` | In-memory store and seed data |
+| `app/database.py` | Connection to the Supabase database (`DATABASE_URL`) and the per-request session |
+| `app/models.py` | Table models (`services`, `queues`, `queue_entries`, users), with the same constraints as the database |
+| `app/store.py` | In-memory store for sessions, pending registrations and notifications |
 | `app/schemas.py` | Request/response models and their validation rules |
 | `app/errors.py` | Turns validation failures into clear 422 responses |
-| `app/queueing.py` | Queue ordering and bookkeeping |
+| `app/queueing.py` | Queue ordering and bookkeeping on the `queue_entries` table |
+| `scripts/create_queue_entries.py` | Creates `queue_entries` in Supabase; `--seed-visitors` adds demo visitors |
+| `app/wait_estimates.py` | Wait-time estimates that learn from each service's past visits |
+| `scripts/seed_visit_history.py` | Adds past served/left visits to `queue_entries` so estimates have history |
 | `app/security.py` | Password hashing, session tokens, and the `require_user` / `require_admin` checks |
 | `app/routers/auth.py` | Authentication endpoints |
 | `app/routers/services.py` | Service Management endpoints |
 | `app/routers/queues.py` | Queue Management endpoints |
 | `app/notifications.py` | Notification triggers, position tracking, approaching-alert deduplication |
 | `app/routers/notifications.py` | List, mark read, and clear user notifications |
+| `app/invites.py` | Invite tokens and link lookup |
+| `app/routers/invites.py` | Create, preview and redeem one-time invite links |
+
+## Database
+
+1. Copy `backend/.env.example` to `backend/.env`.
+2. In Supabase, open your project, click **Connect**, and copy the **Session pooler** connection
+   string. Paste it as `DATABASE_URL` and replace `[YOUR-PASSWORD]` with your database password.
+   The pooler works on any network; the direct connection needs IPv6.
+3. Start the backend and open http://localhost:8000/health/db. It should say
+   `{"database": "connected"}`.
+
+`.env` is git-ignored, so the password is never committed. Without it, or if Supabase can't be
+reached, database endpoints return 503 with a message saying what to fix.
+
+| Table | Used for |
+| --- | --- |
+| `services` | Every service. Create, update, list and delete read and write this table. |
+| `queues` | One row per service: its open/closed status and created date. Opening or closing a queue updates `queues.status` and keeps `services.is_open` matching. A new service gets a queue row, and deleting a service deletes it. |
+| `queue_entries` | One row per visit. A visit is `waiting` (with a `position`, 1 = next), then `serving`, then ends as `served`, `left`, `removed` or `cancelled` with `ended_at` set; finished rows are the visit history. Each row keeps its service's id and name, so deleting a service cancels its visits but keeps them in history (`queue_id` becomes NULL). Partial unique indexes allow one active visit per user and one person being served per queue. |
+| `notifications` | Each user's inbox, newest first by `created_at`. Joining, leaving, being removed or served, and position changes add rows with `status` `sent`; mark-read sets `status` to `viewed` and fills `viewed_at`, and clearing deletes the user's rows. Only users with an account get rows; deleting an account deletes its notifications, and deleting a service sets their `service_id` to NULL. |
+
+`queue_entries` is created from the model with `python scripts/create_queue_entries.py`
+(run once; safe to repeat). Add `--seed-visitors` to insert the demo visitors into an empty table.
 
 ## Authentication and roles
 
@@ -143,7 +174,7 @@ until it is verified or expires.
 
 | Method | Path | Who | Description |
 | --- | --- | --- | --- |
-| POST | `/queues/{id}/join` | User or guest | Join a queue. Body: `name`, optional `userId` and `priority` |
+| POST | `/queues/{id}/join` | User or admin | Join a queue. Body: `name`, optional `userId` and `priority`. Without `userId` (a walk-in), an admin session is required; guests join with an invite |
 | POST | `/queues/{id}/leave` | User or guest | Leave a queue. Body: `userId`, or `entryId` for guests |
 | GET | `/queues/{id}` | Public | View a queue: who is waiting, positions, wait times, who is being served |
 | POST | `/queues/{id}/serve-next` | Admin | Finish the current visit and call the next person |
@@ -152,6 +183,30 @@ until it is verified or expires.
 | POST | `/queues/{id}/entries/{entryId}/move` | Admin | Move someone up or down one place |
 | GET | `/queues` | Public | Every service's queue at once |
 | GET | `/queues/history?userId=` | User | A user's finished visits, newest first |
+
+### Invites (one-time join links)
+
+| Method | Path | Who | Description |
+| --- | --- | --- | --- |
+| POST | `/queues/{id}/invites` | Admin | Create a one-time link to join the queue. Returns `{id, serviceId, token, expiresAt}` |
+| GET | `/invites/{token}` | Public | What the link is for: service, open/closed, estimated wait, expiry |
+| POST | `/invites/{token}/redeem` | Public | Join with the link. Signed-in clients join as themselves; otherwise body `name` is required and they join as a guest |
+
+How it works:
+
+- Staff press **Create link** on the Queue Management screen and copy the link
+  (`<web app>/join/<token>`) to share however they like. The frontend builds the URL from
+  `EXPO_PUBLIC_WEB_URL`, or the web page's own address.
+- A link works **once**, for **whoever opens it**, within **24 hours**. Opening it shows a
+  confirm screen; the invite is used up only when the visitor presses Join, so link previews
+  can't use it up. If the join fails (queue closed, already in a queue), it stays usable.
+- Only a SHA-256 hash of the token is stored (`join_invites` table), so the token is returned
+  only when the link is created. Deleting a service deletes its invites.
+- Joining without an account requires an invite: `POST /queues/{id}/join` without a `userId`
+  needs an administrator session (staff adding a walk-in).
+- Errors: 404 unknown link or service, 409 queue closed, 410 link used or expired.
+
+Setup: apply `sql/002_join_invites.sql` once in the Supabase SQL editor.
 
 ### Notifications
 
@@ -168,32 +223,99 @@ stored in memory and logged; no email or SMS service is required.
 **Queue ordering:** people are served by priority first (high, then medium, then low), and in
 arrival order within the same priority.
 
-## Wait-time estimation (A3)
+### Administrator reports
 
-The backend calculates the approximate minutes until a visitor starts service:
+Open **Admin → Reports**, choose an optional service and date range, and select
+**Generate report**. The date range includes both endpoints and matches the date
+a visit joined the queue in UTC. **Download CSV** on the web exports the latest
+database results for the applied filters. The native app can share the CSV as text.
+
+| Method | Path | Who | Description |
+| --- | --- | --- | --- |
+| GET | `/reports/queue-activity` | Admin | Preview queue usage, per-service activity, registered customers, and individual visits |
+| GET | `/reports/queue-activity.csv` | Admin | Download the same report as a UTF-8 CSV file |
+
+Both endpoints accept optional `serviceId`, `startDate`, and `endDate` query
+parameters. Send dates as `YYYY-MM-DD` and authenticate with an administrator's
+bearer token. Reporting reads the existing services, queues, customer accounts
+and queue entries. It needs no additional database tables.
+
+The report counts visits by their current status. Average wait is the time from
+joining to starting service for completed visits with a recorded start time. A
+blank CSV value means there were no measured waits. Guest visits appear in the
+visit history with a blank user ID. An unfiltered report also lists registered
+customers who have never joined a queue. Saved visit history remains reportable
+after its service is deleted.
+
+The [sample CSV](../docs/examples/queuesmart-queue-report.csv) was downloaded
+from the report endpoint using a temporary PostgreSQL database populated through
+the normal queue APIs with fictional visitors. It covers December 3, 2026 UTC.
+It shows two completed Academic Advising visits (5 and 4 minutes of wait) and
+one visitor waiting for IT Help Desk. The overall average is 4.5 minutes.
+
+For the reporting part of the live demo:
+
+1. As a client, join an open service. As an administrator, call the client from
+   **Queues** and complete the visit.
+2. Open **Reports** as the administrator, select the service, and generate the
+   report. Find the visit under **Queue participation** and point out the served
+   count and measured average wait.
+3. Download the CSV and open it to show the summary, service, customer, and
+   visit rows. If demonstrating persistence after a backend restart, sign in
+   again and generate the report with the same filters.
+
+## Wait-time estimation
+
+The backend estimates the minutes until a visitor is called. The starting point is the basic
+formula:
 
 ```text
-wait = expected duration × (waiting people ahead + active service count)
+wait = configured duration × (waiting people ahead + 1 if someone is being served)
 ```
 
-The active service count is 0 or 1 for that service only. For example, with a
-10-minute duration, a visitor in position 3 waits approximately 20 minutes when
-nobody is being served, or 30 minutes with an active visit. The person currently
-being served has no further queue wait.
+`app/wait_estimates.py` improves it with each service's history in `queue_entries`, using
+three simple rules:
 
-`app/queueing.py` implements `wait_minutes` for existing visitors and
-`join_wait_minutes` for new arrivals. Queue response `estimatedWaitMinutes` is the
-preview for a default medium-priority arrival, using the same insertion position
-as joining; lower-priority visitors behind that position do not inflate the
-preview. Each waiting entry also returns its actual `position` and
-`estimatedWaitMinutes` for its priority and any manual staff reordering.
+1. **Real visit length.** The median of the service's recent served visits
+   (`ended_at - started_at`; last 30 days, newest 50), blended with the configured
+   duration, which counts as 5 visits' worth of evidence. Visits longer than 4 times the
+   configured duration (for example, staff forgetting to press Complete) are ignored.
+2. **Time already spent.** The person being served only adds the time they likely have
+   left (the learned length minus time elapsed, at least 10% of a visit), not a full visit.
+3. **People who leave.** If a share of a service's line usually leaves before being
+   served, the people ahead count for a little less. The share is pulled toward zero for
+   small samples and capped at 50%.
 
-The user join screen, active-visit view, and guest visit view display backend
-estimates. Polling and successful queue actions refresh them. Estimates recompute
-after joining, leaving, serving, completing, removing/reordering entries, and
-editing a service's expected duration. They are approximate, not a wall-clock
-countdown: an active visit counts as one full duration until completed. No database
-or advanced prediction algorithm is involved.
+```text
+wait = people ahead × (1 − leave rate) × learned visit length + time left for the current visit
+```
+
+Each rule only switches on once a service has at least 5 finished visits in the window.
+Until then the estimate is exactly the basic formula, so a new service behaves as before.
+Estimates are rounded up to whole minutes.
+
+For example, the IT Help Desk is set to 10 minutes, but its recent visits take about 14. With
+8 people waiting, the basic formula says 80 minutes; the history-based estimate says 96.
+
+Queue responses include what the estimate is based on: `averageVisitMinutes` (the learned
+visit length), `estimateBasis` (`history` or `configured`) and `historyVisits` (how many
+recent served visits it was learned from). `estimatedWaitMinutes` is the preview for a
+default medium-priority arrival, and each waiting entry returns its own
+`estimatedWaitMinutes` for its position. The join screen, admin overview and queue screens
+show these values with a "Based on N recent visits" line.
+
+To give your database history to learn from, run from the `backend` folder:
+
+```bash
+python scripts/seed_visit_history.py --dry-run   # preview
+python scripts/seed_visit_history.py             # add about two weeks of past visits
+```
+
+It adds finished visits (served with `started_at`/`ended_at`, plus some who left) for every
+service, each with its own realistic pace. Services that already have enough recent history
+are skipped, so it is safe to run more than once.
+
+`app/queueing.py` still has the basic formula as `wait_minutes` and `join_wait_minutes`.
 
 ## Validation
 
@@ -230,3 +352,33 @@ Error responses:
 | 404 | Unknown service, queue entry, or verification | `{"detail": "Service \"x\" was not found."}` |
 | 410 / 429 | Verification code expired / too many tries or resent too soon | `{"detail": "This code has expired. Send a new one."}` |
 | 409 | Request conflicts with the current state (queue closed, already in a queue, duplicate name, username or email taken, nobody waiting) | `{"detail": "This service is currently closed."}` |
+
+## A4: credentials and profiles
+
+Apply `sql/001_users.sql` once in the Supabase SQL editor before using authentication.
+It creates `user_credentials` and `user_profiles` without modifying services/queues.
+The two tables share a string user ID (up to 64 characters), which other tables can
+reference as `user_credentials.id`. Email is stored once on credentials; a profile
+references that email's owner through its user ID. Roles remain `client` (User)
+and `admin` (Administrator) for compatibility with the existing UI.
+
+Verified registrations write credentials and profile in one transaction, using
+random UUID-based IDs that stay unique across restarts. Username and email have
+case-insensitive unique database indexes. Passwords use the existing salted PBKDF2
+hash format; password hashes are never included in API responses. Profile edits,
+notification preferences, and password changes are persisted too. Self-registration
+cannot choose an administrator role.
+
+Sessions and pending verification challenges remain in memory: after restarting,
+users sign in again and unfinished registrations must restart. Accounts survive.
+The in-memory demo accounts are not automatically copied to the database. Register
+an account normally; a database administrator can grant its `user_credentials` row
+the `admin` role explicitly. Queue entries/history/notifications remain separate
+team-owned persistence work.
+
+Tests use isolated SQLite databases and never contact Supabase. Run:
+
+```sh
+uv sync --locked --group dev
+uv run --locked python -m pytest --cov=app --cov-report=term-missing --cov-report=html --cov-report=xml
+```

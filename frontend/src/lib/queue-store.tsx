@@ -7,10 +7,18 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 
+import * as invitesApi from '@/lib/api/invites';
 import * as api from '@/lib/api/queues';
 import { listNotifications } from '@/lib/api/queues';
 import { useAuth } from '@/lib/auth-store';
-import type { QueueEntry, QueueVisit, Service, Notification } from '@/lib/types';
+import type {
+  CreatedInvite,
+  InvitePreview,
+  Notification,
+  QueueEntry,
+  QueueVisit,
+  Service,
+} from '@/lib/types';
 
 export type ServiceInput = api.ServiceInput;
 export type NowServing = { entry: QueueEntry; startedAt: string };
@@ -22,6 +30,7 @@ type Data = {
   services: Service[];
   queues: Record<string, QueueEntry[]>;
   joinWaitMinutes: Record<string, number>;
+  waitInfo: Record<string, api.WaitInfo>;
   nowServing: Record<string, NowServing | undefined>;
   history: QueueVisit[];
   notifications: Notification[];
@@ -41,15 +50,19 @@ type QueueStore = Data & {
   serveNext: (id: string) => Promise<void>;
   completeService: (id: string) => Promise<void>;
   joinQueue: (id: string) => Promise<QueueEntry>;
-  joinAsGuest: (id: string, name: string) => Promise<QueueEntry>;
   leaveQueue: () => Promise<void>;
   leaveAsGuest: (id: string, entryId: string) => Promise<void>;
   clearNotifications: () => Promise<void>;
+  // One-time invites: staff create a link to share; whoever opens it joins once.
+  createInvite: (serviceId: string) => Promise<CreatedInvite>;
+  getInvite: (token: string) => Promise<InvitePreview>;
+  // Signed-in clients join as themselves; guests (no session) pass the name staff will call.
+  redeemInvite: (token: string, guestName?: string) => Promise<QueueEntry>;
 };
 
 const QueueStoreContext = createContext<QueueStore | null>(null);
 
-const empty: Data = { services: [], queues: {}, joinWaitMinutes: {}, nowServing: {}, history: [], notifications: [] };
+const empty: Data = { services: [], queues: {}, joinWaitMinutes: {}, waitInfo: {}, nowServing: {}, history: [], notifications: [] };
 
 export function QueueStoreProvider({ children }: { children: ReactNode }) {
   const { session } = useAuth();
@@ -74,6 +87,7 @@ export function QueueStoreProvider({ children }: { children: ReactNode }) {
         services,
         queues: Object.fromEntries(queues.map((q) => [q.serviceId, q.waiting])),
         joinWaitMinutes: Object.fromEntries(queues.map((q) => [q.serviceId, q.estimatedWaitMinutes])),
+        waitInfo: Object.fromEntries(queues.map((q) => [q.serviceId, q.waitInfo])),
         nowServing: Object.fromEntries(
           queues.flatMap((q) => (q.nowServing ? [[q.serviceId, q.nowServing]] : [])),
         ),
@@ -128,8 +142,6 @@ export function QueueStoreProvider({ children }: { children: ReactNode }) {
       const client = requireClient();
       return mutate(() => api.joinQueue(id, { name: client.displayName, userId: client.id }));
     },
-    // One-time visit from a join link: no account, so it never appears in anyone's history.
-    joinAsGuest: (id, name) => mutate(() => api.joinQueue(id, { name })),
     leaveQueue: async () => {
       if (!account) throw new Error('Please sign in first.');
       const serviceId = Object.keys(data.queues).find((id) =>
@@ -143,6 +155,9 @@ export function QueueStoreProvider({ children }: { children: ReactNode }) {
       if (!account) throw new Error('Please sign in first.');
       await mutate(() => api.clearNotifications(account.id));
     },
+    createInvite: (serviceId) => invitesApi.createInvite(serviceId),
+    getInvite: (token) => invitesApi.getInvite(token),
+    redeemInvite: (token, guestName) => mutate(() => invitesApi.redeemInvite(token, guestName)),
   };
 
   return <QueueStoreContext.Provider value={store}>{children}</QueueStoreContext.Provider>;
@@ -177,12 +192,15 @@ export function filterServices(services: Service[], query: string, status: Statu
   });
 }
 
-// Accepts a full join link (https://queuesmart.app/join/it-help), a bare path, or just the code.
-export function serviceFromJoinLink(services: Service[], link: string) {
-  const code = link.trim().split(/[?#]/)[0].replace(/\/+$/, '').split('/').pop()?.toLowerCase();
-  return code ? services.find((s) => s.id.toLowerCase() === code) : undefined;
+// The token in a pasted invite link: a full URL (https://…/join/<token>), a path, or the token.
+// Tokens are case-sensitive, so the text is not lowercased.
+export function inviteTokenFromLink(link: string) {
+  const token = link.trim().split(/[?#]/)[0].replace(/\/+$/, '').split('/').pop() ?? '';
+  return /^[A-Za-z0-9_-]{16,}$/.test(token) ? token : null;
 }
 
-export function estimatedWait(service: Service, queueLength: number) {
-  return service.durationMinutes * queueLength;
+// One line explaining where a service's wait estimates come from.
+export function waitBasisLabel(info: api.WaitInfo | undefined) {
+  if (!info || info.basis === 'configured') return 'Based on the set visit length';
+  return `Based on ${info.historyVisits} recent visits (about ${info.averageVisitMinutes} min each)`;
 }
