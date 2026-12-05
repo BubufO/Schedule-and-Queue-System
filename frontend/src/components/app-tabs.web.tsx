@@ -30,6 +30,7 @@ export default function AppTabs() {
           <TabTrigger name="admin" href="/admin" style={styles.hidden} />
           <TabTrigger name="register" href="/register" style={styles.hidden} />
           <TabTrigger name="verify" href="/verify" style={styles.hidden} />
+          <TabTrigger name="join" href="/join" style={styles.hidden} />
         </CustomTabList>
       </TabList>
     </Tabs>

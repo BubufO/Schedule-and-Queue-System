@@ -16,7 +16,7 @@ export type ServiceInput = {
 
 export type ServiceChanges = Partial<ServiceInput & { isOpen: boolean }>;
 
-type EntryDto = {
+export type EntryDto = {
   id: string;
   serviceId: string;
   name: string;
@@ -52,7 +52,7 @@ export type QueueSnapshot = {
   nowServing: { entry: QueueEntry; startedAt: string } | null;
 };
 
-function toEntry(dto: EntryDto): QueueEntry {
+export function toEntry(dto: EntryDto): QueueEntry {
   return {
     id: dto.id,
     accountId: dto.userId ?? undefined,

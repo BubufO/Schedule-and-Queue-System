@@ -1,7 +1,8 @@
 // Login: signs in through the backend's Authentication module, then sends clients to the user dashboard
-// and administrators to the admin dashboard.
+// and administrators to the admin dashboard. A `next` path (e.g. /join/<token> from an invite)
+// takes precedence, so signing in returns the visitor to where they were.
 
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -16,6 +17,10 @@ export default function LoginScreen() {
   const router = useRouter();
   const theme = useTheme();
   const { session, signIn, signOut } = useAuth();
+  const params = useLocalSearchParams<{ next?: string }>();
+  // Only same-app paths, so a crafted link can't send someone to another site after sign-in.
+  const nextPath =
+    params.next && /^\/(?![/\\])/.test(params.next) && !params.next.includes('\\') ? (params.next as Href) : null;
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -38,10 +43,10 @@ export default function LoginScreen() {
 
     setPending(true);
     try {
-      const next = await signIn(username.trim(), password);
+      const signedIn = await signIn(username.trim(), password);
       setPassword('');
       setSubmitted(false);
-      router.navigate(homeForRole[next.account.role]);
+      router.navigate(nextPath ?? homeForRole[signedIn.account.role]);
     } catch (error) {
       setFailure(error instanceof ApiError ? error.message : 'Something went wrong. Try again.');
     } finally {
@@ -67,9 +72,9 @@ export default function LoginScreen() {
           </View>
           <View style={styles.actions}>
             <AppButton
-              label="Go to dashboard"
+              label={nextPath ? 'Continue' : 'Go to dashboard'}
               variant="primary"
-              onPress={() => router.navigate(homeForRole[account.role])}
+              onPress={() => router.navigate(nextPath ?? homeForRole[account.role])}
             />
             <AppButton label="Sign out" onPress={() => signOut()} />
           </View>

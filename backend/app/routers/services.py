@@ -7,12 +7,12 @@ administrators can change them.
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Service
+from app.models import JoinInvite, Service
 from app.queueing import cancel_all
 from app.schemas import ServiceCreate, ServiceOut, ServiceUpdate
 from app.security import require_admin
@@ -111,6 +111,8 @@ def delete_service(service_id: str, db: Session = Depends(get_db)):
     # Anyone still waiting or being served has their visit cancelled. The visits stay in
     # queue_entries as history; deleting the queue row only clears their queue_id.
     cancel_all(db, service)
+    # Its unused invite links stop working (the foreign key cascades too; this covers SQLite).
+    db.execute(delete(JoinInvite).where(JoinInvite.service_id == service.id))
     db.delete(service)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

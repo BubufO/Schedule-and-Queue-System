@@ -50,6 +50,8 @@ export default function AppTabs() {
       {/* Reached from the login screen, not from the tab bar. */}
       <NativeTabs.Trigger name="register" hidden />
       <NativeTabs.Trigger name="verify" hidden />
+      {/* Opened from one-time invite links (/join/<token>). */}
+      <NativeTabs.Trigger name="join" hidden />
     </NativeTabs>
   );
 }
