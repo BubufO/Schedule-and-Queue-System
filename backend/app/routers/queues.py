@@ -26,10 +26,9 @@ from app.queueing import (
     archive,
     find_user_visit,
     finished_visits,
-    join_wait_minutes,
+    insert_index,
     queue_state,
     start_serving,
-    wait_minutes,
 )
 from app.routers.services import all_services, find_service
 from app.notifications import forget, notify_joined, notify_left, notify_now_serving, notify_removed, refresh_positions #hook the triggers
@@ -46,6 +45,7 @@ from app.schemas import (
 )
 from app.security import current_user, ensure_self, require_admin
 from app.store import Store, UserRecord, get_store
+from app.wait_estimates import WaitModel, estimate_wait, load_model, load_models
 
 router = APIRouter(prefix="/queues", tags=["queues"])
 
@@ -57,11 +57,15 @@ GUEST_NEEDS_INVITE = "To join without an account, use the one-time invite link y
 # ---- response builders ----------------------------------------------------------------
 
 
-def _waiting_out(service: Service, state: QueueState, index: int, entry: QueueEntry) -> WaitingEntryOut:
+def _wait(model: WaitModel, state: QueueState, people_ahead: int) -> int:
+    return estimate_wait(model, people_ahead, state.serving.started_at if state.serving else None)
+
+
+def _waiting_out(model: WaitModel, state: QueueState, index: int, entry: QueueEntry) -> WaitingEntryOut:
     return WaitingEntryOut(
         **QueueEntryOut.model_validate(entry).model_dump(),
         position=index + 1,
-        estimated_wait_minutes=wait_minutes(service, index, state.serving is not None),
+        estimated_wait_minutes=_wait(model, state, index),
     )
 
 
@@ -71,16 +75,24 @@ def _serving_out(entry: QueueEntry | None) -> ServingOut | None:
     return ServingOut(entry=QueueEntryOut.model_validate(entry), started_at=entry.started_at)
 
 
-def _queue_out(service: Service, state: QueueState) -> QueueOut:
+def join_wait(model: WaitModel, state: QueueState) -> int:
+    """Wait for a default (medium-priority) arrival joining now, behind everyone of the same or higher priority."""
+    return _wait(model, state, insert_index(state.waiting, "medium"))
+
+
+def _queue_out(service: Service, state: QueueState, model: WaitModel) -> QueueOut:
     return QueueOut(
         queue_id=service.queue.queue_id if service.queue else None,
         created_at=service.queue.created_at if service.queue else None,
         service_id=service.id,
         service_name=service.name,
         is_open=service.is_open,
-        waiting=[_waiting_out(service, state, i, e) for i, e in enumerate(state.waiting)],
+        waiting=[_waiting_out(model, state, i, e) for i, e in enumerate(state.waiting)],
         now_serving=_serving_out(state.serving),
-        estimated_wait_minutes=join_wait_minutes(state, service),
+        estimated_wait_minutes=join_wait(model, state),
+        average_visit_minutes=round(model.visit_minutes, 1),
+        estimate_basis=model.basis,
+        history_visits=model.visits_used,
     )
 
 
@@ -108,7 +120,9 @@ def _commit_and_notify(db: Session, store: Store, service: Service, state_after:
 def list_queues(db: Session = Depends(get_db)):
     """Every service's queue, for dashboards that show all of them at once."""
     states = all_queue_states(db)
-    return [_queue_out(s, states.get(s.id, QueueState())) for s in all_services(db)]
+    services = all_services(db)
+    models = load_models(db, services)
+    return [_queue_out(s, states.get(s.id, QueueState()), models[s.id]) for s in services]
 
 
 @router.get("/history", response_model=list[VisitOut])
@@ -125,7 +139,7 @@ def visit_history(
 @router.get("/{service_id}", response_model=QueueOut)
 def view_queue(service_id: str, db: Session = Depends(get_db)):
     service = find_service(db, service_id)
-    return _queue_out(service, queue_state(db, service))
+    return _queue_out(service, queue_state(db, service), load_model(db, service))
 
 
 # ---- users ----------------------------------------------------------------------------
@@ -162,8 +176,9 @@ def join_service(
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, ACTIVE_VISIT)
     index = entry.position - 1
+    model = load_model(db, service)
     with store.lock:
-        notify_joined(db, service, entry, wait_minutes(service, index, state.serving is not None))
+        notify_joined(db, service, entry, _wait(model, state, index))
         refresh_positions(db, store, service, state.waiting)
     db.commit()
     return entry, state, index
@@ -190,7 +205,7 @@ def join_queue(
         raise HTTPException(status.HTTP_403_FORBIDDEN, GUEST_NEEDS_INVITE)
     service = find_service(db, service_id)
     entry, state, index = join_service(db, store, service, body.name, user_id=body.user_id, priority=body.priority)
-    return _waiting_out(service, state, index, entry)
+    return _waiting_out(load_model(db, service), state, index, entry)
 
 
 @router.post("/{service_id}/leave", response_model=VisitOut)
@@ -289,4 +304,4 @@ def move_entry(service_id: str, entry_id: str, body: MoveEntryRequest, db: Sessi
     queue[index].position, queue[target].position = queue[target].position, queue[index].position
     queue[index], queue[target] = queue[target], queue[index]
     _commit_and_notify(db, store, service, state)
-    return _queue_out(service, state)
+    return _queue_out(service, state, load_model(db, service))

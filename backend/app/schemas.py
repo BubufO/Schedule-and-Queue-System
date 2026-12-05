@@ -152,6 +152,12 @@ class QueueOut(ApiModel):
     now_serving: ServingOut | None
     # How long a default (medium-priority) arrival joining now would wait.
     estimated_wait_minutes: int
+    # What the estimates are based on (see app.wait_estimates): the expected length of one
+    # visit, "history" once past visits shape it or "configured" before that, and how many
+    # recent served visits it was learned from.
+    average_visit_minutes: float
+    estimate_basis: Literal["history", "configured"]
+    history_visits: int
 
 
 class VisitOut(QueueEntryOut):

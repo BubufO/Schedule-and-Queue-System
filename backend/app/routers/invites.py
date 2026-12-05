@@ -13,12 +13,13 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.invites import INVITE_LIFETIME, find_usable, hash_token, new_token
 from app.models import JoinInvite, QueueEntry
-from app.queueing import join_wait_minutes, queue_state
-from app.routers.queues import _waiting_out, join_service
+from app.queueing import queue_state
+from app.routers.queues import _waiting_out, join_service, join_wait
 from app.routers.services import find_service
 from app.schemas import InviteCreatedOut, InvitePreviewOut, RedeemInviteRequest, WaitingEntryOut
 from app.security import current_user, require_admin
 from app.store import Store, UserRecord, get_store, utc_now
+from app.wait_estimates import load_model
 
 router = APIRouter(tags=["invites"])
 
@@ -53,7 +54,7 @@ def preview_invite(token: str, db: Session = Depends(get_db)):
         service_id=service.id,
         service_name=service.name,
         is_open=service.is_open,
-        estimated_wait_minutes=join_wait_minutes(queue_state(db, service), service),
+        estimated_wait_minutes=join_wait(load_model(db, service), queue_state(db, service)),
         expires_at=invite.expires_at,
     )
 
@@ -84,4 +85,4 @@ def redeem_invite(
         user_id=user.id if user else None,
         before_commit=mark_used,
     )
-    return _waiting_out(service, state, index, entry)
+    return _waiting_out(load_model(db, service), state, index, entry)
