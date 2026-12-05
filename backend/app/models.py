@@ -272,3 +272,32 @@ class QueueEntry(Base):
 
     def __repr__(self) -> str:
         return f"QueueEntry(id={self.id!r}, service_id={self.service_id!r}, status={self.status!r})"
+
+
+class JoinInvite(Base):
+    """A one-time link to join a service's queue, created by staff to share with someone.
+
+    Only a SHA-256 hash of the link's token is stored, so the table can't be used to rebuild
+    working links. Whoever opens the link can redeem it once, before expires_at.
+    """
+
+    __tablename__ = "join_invites"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    service_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("services.id", ondelete="CASCADE"), nullable=False
+    )
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # The visit this invite created, once redeemed.
+    entry_id: Mapped[str | None] = mapped_column(String(64))
+
+    __table_args__ = (
+        CheckConstraint("(used_at IS NULL) = (entry_id IS NULL)", name="chk_join_invites_used"),
+    )
+
+    def __repr__(self) -> str:
+        return f"JoinInvite(id={self.id!r}, service_id={self.service_id!r})"

@@ -97,3 +97,20 @@ export type Notification = {
   newPosition?: number;
     read: boolean;
 };
+
+// One-time invites (backend/app/routers/invites.py). Staff create a link and share it;
+// whoever opens it can join the queue once.
+export type CreatedInvite = {
+  id: string;
+  serviceId: string;
+  token: string; // returned only when created; the backend stores just its hash
+  expiresAt: string;
+};
+
+export type InvitePreview = {
+  serviceId: string;
+  serviceName: string;
+  isOpen: boolean;
+  estimatedWaitMinutes: number;
+  expiresAt: string;
+};

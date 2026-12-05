@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AdminNav } from '@/components/admin-nav';
+import { InvitePanel } from '@/components/invite-panel';
 import {
   AppButton,
   Card,
@@ -111,6 +112,8 @@ export default function QueueScreen() {
           </ThemedText>
         ) : null}
       </Card>
+
+      <InvitePanel service={service} />
 
       <Card style={{ backgroundColor: theme.accentBackground }}>
         <View style={styles.servingRow}>

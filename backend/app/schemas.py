@@ -437,3 +437,28 @@ class NotificationOut(ApiModel):
     old_position: int | None
     new_position: int | None
     read: bool
+
+
+# ---- One-time invites ---------------------------------------------------------------------
+
+
+class RedeemInviteRequest(RequestModel):
+    # Required when nobody is signed in (the visitor joins as a guest); ignored for a signed-in
+    # client, who joins under their display name.
+    name: VisitorName | None = None
+
+
+class InviteCreatedOut(ApiModel):
+    id: str
+    service_id: str
+    # The link's secret. Only its hash is stored, so this is the one time it is returned.
+    token: str
+    expires_at: datetime
+
+
+class InvitePreviewOut(ApiModel):
+    service_id: str
+    service_name: str
+    is_open: bool
+    estimated_wait_minutes: int
+    expires_at: datetime
