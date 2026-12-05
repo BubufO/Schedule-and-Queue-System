@@ -22,6 +22,7 @@ type Data = {
   services: Service[];
   queues: Record<string, QueueEntry[]>;
   joinWaitMinutes: Record<string, number>;
+  waitInfo: Record<string, api.WaitInfo>;
   nowServing: Record<string, NowServing | undefined>;
   history: QueueVisit[];
   notifications: Notification[];
@@ -49,7 +50,7 @@ type QueueStore = Data & {
 
 const QueueStoreContext = createContext<QueueStore | null>(null);
 
-const empty: Data = { services: [], queues: {}, joinWaitMinutes: {}, nowServing: {}, history: [], notifications: [] };
+const empty: Data = { services: [], queues: {}, joinWaitMinutes: {}, waitInfo: {}, nowServing: {}, history: [], notifications: [] };
 
 export function QueueStoreProvider({ children }: { children: ReactNode }) {
   const { session } = useAuth();
@@ -74,6 +75,7 @@ export function QueueStoreProvider({ children }: { children: ReactNode }) {
         services,
         queues: Object.fromEntries(queues.map((q) => [q.serviceId, q.waiting])),
         joinWaitMinutes: Object.fromEntries(queues.map((q) => [q.serviceId, q.estimatedWaitMinutes])),
+        waitInfo: Object.fromEntries(queues.map((q) => [q.serviceId, q.waitInfo])),
         nowServing: Object.fromEntries(
           queues.flatMap((q) => (q.nowServing ? [[q.serviceId, q.nowServing]] : [])),
         ),
@@ -183,6 +185,8 @@ export function serviceFromJoinLink(services: Service[], link: string) {
   return code ? services.find((s) => s.id.toLowerCase() === code) : undefined;
 }
 
-export function estimatedWait(service: Service, queueLength: number) {
-  return service.durationMinutes * queueLength;
+// One line explaining where a service's wait estimates come from.
+export function waitBasisLabel(info: api.WaitInfo | undefined) {
+  if (!info || info.basis === 'configured') return 'Based on the set visit length';
+  return `Based on ${info.historyVisits} recent visits (about ${info.averageVisitMinutes} min each)`;
 }

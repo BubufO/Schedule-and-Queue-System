@@ -37,6 +37,9 @@ type QueueDto = {
   waiting: EntryDto[];
   nowServing: ServingDto | null;
   estimatedWaitMinutes: number;
+  averageVisitMinutes: number;
+  estimateBasis: WaitInfo['basis'];
+  historyVisits: number;
 };
 
 type VisitDto = EntryDto & {
@@ -45,9 +48,18 @@ type VisitDto = EntryDto & {
   outcome: QueueVisit['outcome'];
 };
 
+// What a service's wait estimates are based on. "history": learned from recent visits;
+// "configured": the service's set duration, until it has enough history.
+export type WaitInfo = {
+  averageVisitMinutes: number;
+  basis: 'history' | 'configured';
+  historyVisits: number;
+};
+
 export type QueueSnapshot = {
   serviceId: string;
   estimatedWaitMinutes: number;
+  waitInfo: WaitInfo;
   waiting: QueueEntry[];
   nowServing: { entry: QueueEntry; startedAt: string } | null;
 };
@@ -84,6 +96,11 @@ function toSnapshot(dto: QueueDto): QueueSnapshot {
     nowServing: dto.nowServing
       ? { entry: toEntry(dto.nowServing.entry), startedAt: dto.nowServing.startedAt }
       : null,
+    waitInfo: {
+      averageVisitMinutes: dto.averageVisitMinutes,
+      basis: dto.estimateBasis,
+      historyVisits: dto.historyVisits,
+    },
   };
 }
 
