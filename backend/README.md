@@ -92,6 +92,8 @@ built from `app/models.py`, so they never touch Supabase.
 | `app/routers/queues.py` | Queue Management endpoints |
 | `app/notifications.py` | Notification triggers, position tracking, approaching-alert deduplication |
 | `app/routers/notifications.py` | List, mark read, and clear user notifications |
+| `app/invites.py` | Invite tokens and link lookup |
+| `app/routers/invites.py` | Create, preview and redeem one-time invite links |
 
 ## Database
 
@@ -170,7 +172,7 @@ until it is verified or expires.
 
 | Method | Path | Who | Description |
 | --- | --- | --- | --- |
-| POST | `/queues/{id}/join` | User or guest | Join a queue. Body: `name`, optional `userId` and `priority` |
+| POST | `/queues/{id}/join` | User or admin | Join a queue. Body: `name`, optional `userId` and `priority`. Without `userId` (a walk-in), an admin session is required; guests join with an invite |
 | POST | `/queues/{id}/leave` | User or guest | Leave a queue. Body: `userId`, or `entryId` for guests |
 | GET | `/queues/{id}` | Public | View a queue: who is waiting, positions, wait times, who is being served |
 | POST | `/queues/{id}/serve-next` | Admin | Finish the current visit and call the next person |
@@ -179,6 +181,30 @@ until it is verified or expires.
 | POST | `/queues/{id}/entries/{entryId}/move` | Admin | Move someone up or down one place |
 | GET | `/queues` | Public | Every service's queue at once |
 | GET | `/queues/history?userId=` | User | A user's finished visits, newest first |
+
+### Invites (one-time join links)
+
+| Method | Path | Who | Description |
+| --- | --- | --- | --- |
+| POST | `/queues/{id}/invites` | Admin | Create a one-time link to join the queue. Returns `{id, serviceId, token, expiresAt}` |
+| GET | `/invites/{token}` | Public | What the link is for: service, open/closed, estimated wait, expiry |
+| POST | `/invites/{token}/redeem` | Public | Join with the link. Signed-in clients join as themselves; otherwise body `name` is required and they join as a guest |
+
+How it works:
+
+- Staff press **Create link** on the Queue Management screen and copy the link
+  (`<web app>/join/<token>`) to share however they like. The frontend builds the URL from
+  `EXPO_PUBLIC_WEB_URL`, or the web page's own address.
+- A link works **once**, for **whoever opens it**, within **24 hours**. Opening it shows a
+  confirm screen; the invite is used up only when the visitor presses Join, so link previews
+  can't use it up. If the join fails (queue closed, already in a queue), it stays usable.
+- Only a SHA-256 hash of the token is stored (`join_invites` table), so the token is returned
+  only when the link is created. Deleting a service deletes its invites.
+- Joining without an account requires an invite: `POST /queues/{id}/join` without a `userId`
+  needs an administrator session (staff adding a walk-in).
+- Errors: 404 unknown link or service, 409 queue closed, 410 link used or expired.
+
+Setup: apply `sql/002_join_invites.sql` once in the Supabase SQL editor.
 
 ### Notifications
 

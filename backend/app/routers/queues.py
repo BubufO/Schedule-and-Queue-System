@@ -11,6 +11,8 @@ Administrator actions need an admin session. Anything done for a userId needs th
 session; guests who joined with a link act by entryId and need no session.
 """
 
+from collections.abc import Callable
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -49,6 +51,7 @@ router = APIRouter(prefix="/queues", tags=["queues"])
 
 ACTIVE_VISIT = "You already have an active queue visit."
 NOT_WAITING = "That person is not waiting in this queue."
+GUEST_NEEDS_INVITE = "To join without an account, use the one-time invite link you were sent."
 
 
 # ---- response builders ----------------------------------------------------------------
@@ -128,24 +131,31 @@ def view_queue(service_id: str, db: Session = Depends(get_db)):
 # ---- users ----------------------------------------------------------------------------
 
 
-@router.post("/{service_id}/join", response_model=WaitingEntryOut, status_code=status.HTTP_201_CREATED)
-def join_queue(
-    service_id: str,
-    body: JoinQueueRequest,
-    user: UserRecord | None = Depends(current_user),
-    db: Session = Depends(get_db),
-    store: Store = Depends(get_store),
-):
-    if body.user_id is not None:
-        ensure_self(user, body.user_id)
-    service = find_service(db, service_id)
+def join_service(
+    db: Session,
+    store: Store,
+    service: Service,
+    name: str,
+    *,
+    user_id: str | None,
+    priority: str = "medium",
+    before_commit: Callable[[QueueEntry], None] | None = None,
+) -> tuple[QueueEntry, QueueState, int]:
+    """Add someone to a service's queue, commit, and send the joined/position notifications.
+
+    Shared by joining directly and redeeming an invite. before_commit runs in the same
+    transaction, so whatever it changes is saved only if the join is. Returns the new entry,
+    the queue after the join, and the entry's index in the waiting list.
+    """
     if not service.is_open:
         raise HTTPException(status.HTTP_409_CONFLICT, "This service is currently closed.")
-    if body.user_id and find_user_visit(db, body.user_id):
+    if user_id and find_user_visit(db, user_id):
         raise HTTPException(status.HTTP_409_CONFLICT, ACTIVE_VISIT)
     try:
-        entry = add_entry(db, service, body.name, priority=body.priority, user_id=body.user_id)
+        entry = add_entry(db, service, name, priority=priority, user_id=user_id)
         state = queue_state(db, service)
+        if before_commit:
+            before_commit(entry)
         db.commit()
     except IntegrityError:
         # Another request for the same user got in first (uq_queue_entries_user_active).
@@ -156,6 +166,30 @@ def join_queue(
         notify_joined(db, service, entry, wait_minutes(service, index, state.serving is not None))
         refresh_positions(db, store, service, state.waiting)
     db.commit()
+    return entry, state, index
+
+
+@router.post("/{service_id}/join", response_model=WaitingEntryOut, status_code=status.HTTP_201_CREATED)
+def join_queue(
+    service_id: str,
+    body: JoinQueueRequest,
+    user: UserRecord | None = Depends(current_user),
+    db: Session = Depends(get_db),
+    store: Store = Depends(get_store),
+):
+    """A signed-in user joins for themselves (userId), or staff add a walk-in by name.
+
+    People without an account join through a one-time invite link (see app.routers.invites).
+    """
+    if body.user_id is not None:
+        ensure_self(user, body.user_id)
+    elif user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, GUEST_NEEDS_INVITE,
+                            headers={"WWW-Authenticate": "Bearer"})
+    elif user.role != "admin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, GUEST_NEEDS_INVITE)
+    service = find_service(db, service_id)
+    entry, state, index = join_service(db, store, service, body.name, user_id=body.user_id, priority=body.priority)
     return _waiting_out(service, state, index, entry)
 
 

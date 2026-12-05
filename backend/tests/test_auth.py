@@ -291,8 +291,13 @@ def test_mark_read_only_own_notifications(client):
     assert client.post(path, headers=user).json()["read"] is True
 
 
-def test_guests_join_and_leave_without_session(client):
-    entry = client.post("/queues/advising/join", json={"name": "Walk In"})
+def test_guests_leave_without_session_but_need_staff_or_invite_to_join(client):
+    # Without an account, people join through a one-time invite (test_invites_api.py) or are
+    # added by staff as a walk-in; a bare name with no session is refused.
+    assert client.post("/queues/advising/join", json={"name": "Walk In"}).status_code == 401
+    client_join = client.post("/queues/advising/join", json={"name": "Walk In"}, headers=login(client))
+    assert client_join.status_code == 403
+    entry = client.post("/queues/advising/join", json={"name": "Walk In"}, headers=login(client, "admin"))
     assert entry.status_code == 201
     left = client.post("/queues/advising/leave", json={"entryId": entry.json()["id"]})
     assert left.status_code == 200
